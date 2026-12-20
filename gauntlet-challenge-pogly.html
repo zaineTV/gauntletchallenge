@@ -1,0 +1,341 @@
+<!-- Gauntlet Challenge — widget Pogly Cloud (HTML/CSS/JS, fond transparent) -->
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --accent:#ff3b5c; --accent2:#ffb800; --ok:#2ee59d; --bg:rgba(12,12,20,.82); --txt:#fff; }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:transparent;width:100%;height:100%;overflow:hidden;font-family:'Rajdhani',sans-serif;color:var(--txt)}
+  #overlay{position:absolute;inset:0}
+
+  /* Bandeau haut */
+  #top{position:absolute;top:24px;left:50%;transform:translateX(-50%);display:flex;align-items:stretch;
+       background:var(--bg);border:2px solid rgba(255,255,255,.12);border-radius:14px;overflow:hidden;
+       box-shadow:0 8px 30px rgba(0,0,0,.45)}
+  .cell{padding:10px 26px;text-align:center;border-right:1px solid rgba(255,255,255,.1)}
+  .cell:last-child{border-right:none}
+  .lbl{font-size:15px;letter-spacing:3px;color:#aab;text-transform:uppercase;font-weight:700}
+  .val{font-family:'Bebas Neue',sans-serif;font-size:52px;line-height:1;letter-spacing:2px}
+  #title{background:linear-gradient(135deg,var(--accent),#b0173a);display:flex;flex-direction:column;justify-content:center}
+  #title .val{font-size:40px}
+  #title .lbl{color:#ffd9e0}
+
+  /* Liste des jeux (2 visibles : en cours + suivant) */
+  #games{position:absolute;left:var(--gx,24px);top:var(--gy,380px);transform:scale(var(--gs,1));transform-origin:top left;width:430px;
+         background:var(--bg);border:2px solid rgba(255,255,255,.12);border-radius:14px;padding:16px;
+         box-shadow:0 8px 30px rgba(0,0,0,.45)}
+  #gHead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+  #gHead h3{font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:3px;color:var(--accent2)}
+  #gHead span{font-family:'Bebas Neue',sans-serif;font-size:26px;letter-spacing:2px;color:#aab}
+  .game{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:10px;margin-top:8px;
+        font-size:32px;font-weight:700;overflow:hidden;animation:slideUp .5s ease both}
+  .game .n{font-family:'Bebas Neue',sans-serif;min-width:44px;height:44px;padding:0 8px;display:grid;place-items:center;
+           border-radius:22px;background:rgba(255,255,255,.15);font-size:26px;flex:none}
+  .game .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .game .tag{margin-left:auto;font-size:15px;letter-spacing:2px;text-transform:uppercase;color:#aab;flex:none}
+  .game.current{background:linear-gradient(90deg,rgba(255,59,92,.45),rgba(255,59,92,.08));border-left:5px solid var(--accent)}
+  .game.current .n{background:var(--accent)}
+  .game.current .tag{color:#ffd9e0}
+  .game.next{opacity:.6;font-size:26px}
+  .game.finished{background:linear-gradient(90deg,rgba(46,229,157,.4),rgba(46,229,157,.08));border-left:5px solid var(--ok);color:var(--ok)}
+  @keyframes slideUp{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+
+  /* Bannière d'événement */
+  #banner{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%) scale(.6);opacity:0;pointer-events:none;
+          font-family:'Bebas Neue',sans-serif;font-size:130px;letter-spacing:8px;text-align:center;
+          text-shadow:0 6px 30px rgba(0,0,0,.7);transition:all .35s cubic-bezier(.2,1.4,.4,1);white-space:nowrap}
+  #banner small{display:block;font-family:'Rajdhani';font-size:38px;letter-spacing:6px;color:#fff}
+  #banner.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  #banner.ok{color:var(--ok)} #banner.ko{color:var(--accent)} #banner.win{color:var(--accent2)}
+
+  /* Panneau de contrôle (touche H) */
+  #panel{position:absolute;right:24px;top:24px;width:330px;background:#14141f;border:2px solid var(--accent);border-radius:12px;
+         padding:14px;font-size:16px;z-index:10;display:none;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+  #panel.open{display:block}
+  #panel h4{font-family:'Bebas Neue';font-size:24px;letter-spacing:2px;margin-bottom:8px;color:var(--accent2)}
+  #panel button{font:inherit;font-weight:700;border:none;border-radius:8px;padding:8px 10px;margin:3px 2px;cursor:pointer;color:#fff;background:#2b2b40}
+  #panel button:hover{filter:brightness(1.3)}
+  #panel .g{background:#12a874} #panel .r{background:#c4294a} #panel .y{background:#c58b00}
+  #panel textarea{width:100%;height:110px;background:#0b0b14;color:#fff;border:1px solid #333;border-radius:6px;padding:6px;font:inherit;margin-top:6px}
+  #panel label{display:block;margin-top:6px}
+  #panel input[type=range]{width:100%;margin:2px 0}
+  body.editing #games{outline:2px dashed var(--accent2);cursor:move}
+  #hint{position:absolute;right:24px;bottom:6px;font-size:14px;font-weight:700;color:rgba(255,255,255,.35);text-shadow:0 1px 4px #000}
+</style>
+
+<div id="overlay">
+  <div id="top">
+    <div class="cell" id="title"><div class="val">GAUNTLET</div><div class="lbl">Challenge</div></div>
+    <div class="cell"><div class="lbl">Temps</div><div class="val" id="time">00:00:00.0</div></div>
+    <div class="cell"><div class="lbl">Échecs</div><div class="val" id="fails">0</div></div>
+  </div>
+
+  <div id="games">
+    <div id="gHead"><h3>JEUX</h3><span id="gCount">1 / 1</span></div>
+    <div id="list"></div>
+  </div>
+
+  <div id="banner"></div>
+
+  <div id="panel">
+    <h4>CONTRÔLES</h4>
+    <button class="y" onclick="G.toggle()">▶/⏸ Timer (Espace)</button>
+    <button class="g" onclick="G.clear()">✔ Jeu validé (N)</button>
+    <button class="r" onclick="G.fail()">✖ Échec (F)</button>
+    <button onclick="G.prev()">◀ Jeu préc. (P)</button>
+    <button onclick="G.reset()">↺ Reset</button>
+    <label>Régler le timer à la main :</label>
+    <div style="display:flex;gap:4px">
+      <input id="cfgTime" placeholder="h:mm:ss ou mm:ss" style="flex:1;background:#0b0b14;color:#fff;border:1px solid #333;border-radius:6px;padding:6px;font:inherit" onkeydown="if(event.key==='Enter')G.applyTimeInput()">
+      <button onclick="G.applyTimeInput()">OK</button>
+    </div>
+    <div>
+      <button onclick="G.addTime(-10)">-10s</button><button onclick="G.addTime(-1)">-1s</button>
+      <button onclick="G.addTime(1)">+1s</button><button onclick="G.addTime(10)">+10s</button><button onclick="G.addTime(60)">+1min</button>
+    </div>
+    <label>Jeux (un par ligne, autant que tu veux) :</label>
+    <textarea id="cfgStages" onchange="G.applyCfg()"></textarea>
+    <label>Taille de la liste : <b id="vS">100</b>%</label>
+    <input type="range" id="rS" min="40" max="250" value="100">
+    <label>Position horizontale : <b id="vX">24</b> px</label>
+    <input type="range" id="rX" min="0" max="1920" value="24">
+    <label>Position verticale : <b id="vY">380</b> px</label>
+    <input type="range" id="rY" min="0" max="1080" value="380">
+    <button onclick="Layout.reset()">Réinitialiser la mise en page</button>
+    <div style="margin-top:4px;color:#889">Panneau ouvert : tu peux aussi glisser la liste à la souris. H = masquer ce panneau</div>
+  </div>
+  <div id="hint">H : contrôles</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'gauntlet_state_v2';
+const DEFAULT_GAMES = ['Jeu 1','Jeu 2','Jeu 3','Jeu 4','Jeu 5'];
+
+const G = {
+  s: { stages: DEFAULT_GAMES.slice(), idx: 0, fails: 0, elapsed: 0, running: false, startedAt: 0, won: false },
+
+  load(){ try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && d.stages) this.s = Object.assign(this.s, d); }catch(e){} this.s.running = false; },
+  save(){ try{ localStorage.setItem(KEY, JSON.stringify(this.s)); }catch(e){} Remote.publish(); },
+
+  exec(cmd){
+    const raw = String(cmd).trim();
+    if(/^set:/i.test(raw)){ this.setTime(this.parseTime(raw.slice(4))); return; }
+    if(/^add:/i.test(raw)){ const n = parseFloat(raw.slice(4)); if(!isNaN(n)) this.addTime(n); return; }
+    const map = { toggle:'toggle', start:'toggle', pause:'toggle', clear:'clear', next:'clear', ok:'clear',
+                  fail:'fail', mort:'fail', prev:'prev', reset:'reset' };
+    const fn = map[String(cmd).trim().toLowerCase()];
+    if(fn) this[fn]();
+  },
+
+  now(){ return this.s.elapsed + (this.s.running ? performance.now() - this.s.startedAt : 0); },
+  locked(){
+    if(this.s.won){ this.banner('DÉJÀ TERMINÉ', 'ko', 'Envoie « reset » pour recommencer'); return true; }
+    return false;
+  },
+  toggle(){
+    if(this.locked()) return;
+    if(this.s.running){ this.s.elapsed = this.now(); this.s.running = false; }
+    else { this.s.startedAt = performance.now(); this.s.running = true; }
+    this.save();
+  },
+  stop(){ if(this.s.running){ this.s.elapsed = this.now(); this.s.running = false; } },
+
+  // Réglage manuel du timer : accepte "mm:ss", "h:mm:ss", "mm:ss.d" ou un nombre de secondes
+  parseTime(str){
+    str = String(str).trim().replace(',', '.');
+    if(!str) return null;
+    const parts = str.split(':');
+    if(parts.length > 3 || parts.some(p => p === '' || isNaN(p))) return null;
+    let sec = 0;
+    parts.forEach(p => { sec = sec * 60 + parseFloat(p); });
+    return sec >= 0 ? Math.round(sec * 1000) : null;
+  },
+  setTime(ms){
+    if(ms === null || ms === undefined) return;
+    this.s.elapsed = Math.max(0, ms);
+    if(this.s.running) this.s.startedAt = performance.now();
+    this.save();
+  },
+  addTime(sec){ this.setTime(this.now() + sec * 1000); },
+  applyTimeInput(){
+    const ms = this.parseTime($('cfgTime').value);
+    if(ms === null){ $('cfgTime').style.borderColor = '#ff3b5c'; return; }
+    $('cfgTime').style.borderColor = '#333'; this.setTime(ms); $('cfgTime').value = '';
+  },
+
+  clear(){
+    if(this.locked()) return;
+    if(!this.s.running && this.s.elapsed === 0) this.toggle();
+    const name = this.s.stages[this.s.idx];
+    this.s.idx++;
+    if(this.s.idx >= this.s.stages.length){
+      this.s.idx = this.s.stages.length; this.s.won = true; this.stop();
+      this.banner('GAUNTLET TERMINÉ !', 'win', 'Temps : ' + fmt(this.s.elapsed));
+    } else this.banner('JEU VALIDÉ', 'ok', name);
+    this.render(); this.save();
+  },
+  fail(){
+    if(this.locked()) return;
+    this.s.fails++;
+    this.banner('ÉCHEC', 'ko', 'Échec n°' + this.s.fails);
+    this.render(); this.save();
+  },
+  prev(){ if(this.s.idx > 0){ this.s.idx--; this.s.won = false; this.render(); this.save(); } },
+  reset(){ Object.assign(this.s, { idx: 0, fails: 0, elapsed: 0, running: false, won: false }); this.render(); this.save(); },
+
+  applyCfg(){
+    const lines = $('cfgStages').value.split('\n').map(x => x.trim()).filter(Boolean);
+    if(lines.length) this.s.stages = lines;
+    this.reset();
+  },
+
+  banner(txt, cls, sub){
+    const b = $('banner'); b.className = cls; b.innerHTML = txt + (sub ? '<small></small>' : '');
+    if(sub) b.querySelector('small').textContent = sub;
+    void b.offsetWidth; b.classList.add('show');
+    clearTimeout(this._bt); this._bt = setTimeout(() => b.classList.remove('show'), 2600);
+  },
+
+  // Affiche uniquement le jeu en cours + le suivant ; la liste s'adapte au nombre de jeux saisis
+  render(){
+    const s = this.s, total = s.stages.length, list = $('list');
+    $('fails').textContent = s.fails;
+    $('gCount').textContent = Math.min(s.idx + 1, total) + ' / ' + total;
+    list.innerHTML = '';
+    const add = (cls, i, tag) => {
+      const d = document.createElement('div'); d.className = 'game ' + cls;
+      d.innerHTML = '<div class="n"></div><div class="t"></div><div class="tag"></div>';
+      d.querySelector('.n').textContent = i + 1;
+      d.querySelector('.t').textContent = s.stages[i];
+      d.querySelector('.tag').textContent = tag || '';
+      list.appendChild(d);
+    };
+    if(s.won){
+      const d = document.createElement('div'); d.className = 'game finished';
+      d.innerHTML = '<div class="n">🏆</div><div class="t">Gauntlet terminé !</div>';
+      list.appendChild(d);
+    } else {
+      add('current', s.idx, 'En cours');
+      if(s.idx + 1 < total) add('next', s.idx + 1, 'Ensuite');
+    }
+  }
+};
+
+function fmt(ms){
+  const t = Math.floor(ms / 100), d = t % 10, sec = Math.floor(t / 10) % 60, min = Math.floor(t / 600) % 60, h = Math.floor(t / 36000);
+  return String(h).padStart(2,'0') + ':' + String(min).padStart(2,'0') + ':' + String(sec).padStart(2,'0') + '.' + d;
+}
+
+
+/* ============ MISE EN PAGE DE LA LISTE (taille + position, mémorisées) ============ */
+const Layout = {
+  KEY: 'gauntlet_layout_v1',
+  v: { x: 24, y: 380, s: 100 },
+  load(){ try{ const d = JSON.parse(localStorage.getItem(this.KEY)); if(d) Object.assign(this.v, d); }catch(e){} },
+  save(){ try{ localStorage.setItem(this.KEY, JSON.stringify(this.v)); }catch(e){} },
+  apply(){
+    const r = document.documentElement.style;
+    r.setProperty('--gx', this.v.x + 'px'); r.setProperty('--gy', this.v.y + 'px'); r.setProperty('--gs', this.v.s / 100);
+    $('rX').max = Math.max(1920, window.innerWidth); $('rY').max = Math.max(1080, window.innerHeight);
+    $('rX').value = this.v.x; $('rY').value = this.v.y; $('rS').value = this.v.s;
+    $('vX').textContent = Math.round(this.v.x); $('vY').textContent = Math.round(this.v.y); $('vS').textContent = Math.round(this.v.s);
+  },
+  reset(){ this.v = { x: 24, y: 380, s: 100 }; this.apply(); this.save(); },
+  init(){
+    this.load(); this.apply();
+    [['rX','x'],['rY','y'],['rS','s']].forEach(([id, k]) => $(id).addEventListener('input', e => { this.v[k] = +e.target.value; this.apply(); this.save(); }));
+    // glisser-déposer de la liste quand le panneau est ouvert
+    const g = $('games'); let drag = null;
+    g.addEventListener('mousedown', e => { if(!$('panel').classList.contains('open')) return; drag = { mx: e.clientX, my: e.clientY, x: this.v.x, y: this.v.y }; e.preventDefault(); });
+    window.addEventListener('mousemove', e => { if(!drag) return; this.v.x = Math.max(0, drag.x + e.clientX - drag.mx); this.v.y = Math.max(0, drag.y + e.clientY - drag.my); this.apply(); });
+    window.addEventListener('mouseup', () => { if(drag){ drag = null; this.save(); } });
+  },
+  setEditing(on){ document.body.classList.toggle('editing', on); }
+};
+
+/* ================= TÉLÉCOMMANDE =================
+   1) Contrôleur (gauntlet-controller.html) via ntfy.sh — le TOPIC sert de mot de passe, garde-le secret
+      et mets exactement le même dans le contrôleur.
+   2) Chat Twitch : !gauntlet clear | fail | start | pause | prev | reset (modos + streamer)  */
+const REMOTE = {
+  TOPIC: 'zaine-gauntlet-k7q2x9m4',   // <-- CHANGE-LE (lettres/chiffres/tirets)
+  TWITCH_CHANNEL: '',                 // ex : 'zainetv' (laisse vide pour désactiver)
+  CHAT_PREFIX: '!gauntlet'
+};
+
+const Remote = {
+  publish(){
+    if(!REMOTE.TOPIC) return;
+    clearTimeout(this._pt);
+    this._pt = setTimeout(() => {
+      const s = G.s;
+      const body = JSON.stringify({ stages: s.stages, idx: s.idx, fails: s.fails,
+                                    elapsed: G.now(), running: s.running, won: s.won, t: Date.now() });
+      new Image().src = 'https://ntfy.sh/' + REMOTE.TOPIC + '-state/publish?message=' + encodeURIComponent(body) + '&_=' + Date.now();
+    }, 400);
+  },
+  listen(){
+    if(!REMOTE.TOPIC) return;
+    const set = (txt, color) => { const h = $('hint'); h.textContent = 'H : contrôles · télécommande : ' + txt; h.style.color = color; h.style.opacity = 1; };
+    set('connexion…', '#ffb800');
+    const open = () => {
+      const ws = new WebSocket('wss://ntfy.sh/' + REMOTE.TOPIC + '-cmd/ws');
+      ws.onopen = () => set('connectée ✓', '#2ee59d');
+      ws.onerror = e => console.log('[Gauntlet] erreur WebSocket', e);
+      ws.onclose = () => { set('hors ligne ✗ — reconnexion…', '#ff3b5c'); setTimeout(open, 3000); };
+      ws.onmessage = e => {
+        try{
+          const d = JSON.parse(e.data);
+          if(d.event === 'message'){ console.log('[Gauntlet] commande reçue :', d.message); set('commande « ' + d.message + ' » reçue ✓', '#2ee59d'); G.exec(d.message); }
+        }catch(_){}
+      };
+    };
+    open();
+  },
+  twitch(){
+    if(!REMOTE.TWITCH_CHANNEL) return;
+    const connect = () => {
+      const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+      ws.onopen = () => {
+        ws.send('CAP REQ :twitch.tv/tags');
+        ws.send('PASS SCHMOOPIIE');
+        ws.send('NICK justinfan' + Math.floor(10000 + Math.random() * 89999));
+        ws.send('JOIN #' + REMOTE.TWITCH_CHANNEL.toLowerCase());
+      };
+      ws.onmessage = ev => {
+        ev.data.split('\r\n').forEach(line => {
+          if(line.startsWith('PING')) return ws.send('PONG :tmi.twitch.tv');
+          const m = line.match(/^@(\S+) :\S+ PRIVMSG #\S+ :(.*)$/);
+          if(!m) return;
+          const tags = m[1], text = m[2].trim();
+          const isMod = /(^|;)mod=1/.test(tags) || /badges=[^;]*broadcaster/.test(tags);
+          if(!isMod) return;
+          const parts = text.split(/\s+/);
+          if(parts[0].toLowerCase() === REMOTE.CHAT_PREFIX) G.exec(parts[1] || '');
+        });
+      };
+      ws.onclose = () => setTimeout(connect, 3000);
+    };
+    connect();
+  }
+};
+
+(function init(){
+  G.load();
+  Layout.init();
+  Remote.listen(); Remote.twitch();
+  setTimeout(() => Remote.publish(), 1500);
+  $('cfgStages').value = G.s.stages.join('\n');
+  G.render();
+  setInterval(() => { $('time').textContent = fmt(G.now()); }, 100);
+  document.addEventListener('keydown', e => {
+    if(e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+    const k = e.key.toLowerCase();
+    if(k === 'h'){ $('panel').classList.toggle('open'); Layout.setEditing($('panel').classList.contains('open')); }
+    else if(k === ' '){ e.preventDefault(); G.toggle(); }
+    else if(k === 'n') G.clear();
+    else if(k === 'f') G.fail();
+    else if(k === 'p') G.prev();
+  });
+  $('top').addEventListener('dblclick', () => { $('panel').classList.toggle('open'); Layout.setEditing($('panel').classList.contains('open')); });
+})();
+</script>
