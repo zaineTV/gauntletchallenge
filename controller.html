@@ -62,72 +62,58 @@
     <input id="topic" placeholder="ton-topic-secret" autocapitalize="off" autocomplete="off" spellcheck="false">
   </div>
 
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.15.2/dist/mqtt.min.js"></script>
 <script>
+/* ================= TRANSPORT (MQTT sur WebSocket, relais public) =================
+   Même mécanisme dans l'overlay et la télécommande. Le topic sert de mot de passe : garde-le secret. */
+const clean = x => String(x || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
+const Bus = {
+  BROKERS: { emqx: 'wss://broker.emqx.io:8084/mqtt', hivemq: 'wss://broker.hivemq.com:8884/mqtt' },
+  client: null, base: '',
+  init(topic, broker, subs, h){
+    this.base = 'gauntlet-zainetv/' + topic;
+    if(typeof mqtt === 'undefined'){ h.status('bibliothèque MQTT non chargée (bloquée ?)', false); return; }
+    const url = this.BROKERS[broker] || (/^wss?:\/\//.test(broker) ? broker : this.BROKERS.emqx);
+    const c = this.client = mqtt.connect(url, { clientId: 'g-' + Math.random().toString(16).slice(2, 10), clean: true,
+                                                 reconnectPeriod: 3000, connectTimeout: 8000, keepalive: 30 });
+    c.on('connect', () => { c.subscribe(subs.map(k => this.base + '/' + k), { qos: 0 }); h.status('connectée ✓', true); if(h.connect) h.connect(); });
+    c.on('reconnect', () => h.status('reconnexion…', false));
+    c.on('close', () => h.status('hors ligne ✗', false));
+    c.on('error', e => h.status('erreur : ' + ((e && e.message) || e), false));
+    c.on('message', (t, buf) => {
+      const m = buf.toString();
+      if(t.endsWith('/cmd')){ if(h.cmd) h.cmd(m); }
+      else if(t.endsWith('/state')){ try{ if(h.state) h.state(JSON.parse(m)); }catch(_){} }
+    });
+  },
+  pub(kind, payload, opts, cb){
+    if(!this.client || !this.client.connected){ if(cb) cb(new Error('non connecté au relais')); return; }
+    this.client.publish(this.base + '/' + kind, payload, opts || {}, err => { if(cb) cb(err); });
+  }
+};
+
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-let TOPIC = (params.get('t') || localStorage.getItem('gauntlet_topic') || '').trim();
-if(params.get('t')) localStorage.setItem('gauntlet_topic', TOPIC);
+const ls = k => { try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } };
+let TOPIC = clean(params.get('t') || ls('gauntlet_topic'));
+const BROKER = (params.get('b') || ls('gauntlet_broker') || 'emqx').trim();
+try{ if(TOPIC) localStorage.setItem('gauntlet_topic', TOPIC); localStorage.setItem('gauntlet_broker', BROKER); }catch(e){}
 $('topic').value = TOPIC;
 $('topic').addEventListener('change', () => {
-  TOPIC = $('topic').value.trim(); localStorage.setItem('gauntlet_topic', TOPIC); location.reload();
+  location.href = location.pathname + '?t=' + encodeURIComponent(clean($('topic').value)) + (params.get('b') ? '&b=' + encodeURIComponent(params.get('b')) : '');
 });
 
-let st = null, ws = null, gen = 0;
-
-let pending = null, cws = null;
-const restore = () => { if($('dot').className === 'on') $('stxt').textContent = 'Connecté'; };
-
-// Plusieurs méthodes d'envoi essayées dans l'ordre jusqu'à ce que ntfy confirme la réception
-const METHODS = [
-  (url, cmd, p) => {
-    fetch('https://ntfy.sh/' + TOPIC + '-cmd', { method: 'POST', body: cmd })
-      .then(r => {
-        if(r.ok){
-          if(pending === p){ clearTimeout(p.timer); pending = null; $('stxt').textContent = '✓ Envoyé : ' + cmd; setTimeout(restore, 1500); }
-        } else p.err = 'ntfy a répondu HTTP ' + r.status + (r.status === 429 ? ' (limite de messages atteinte)' : '');
-      })
-      .catch(() => { p.err = 'envoi bloqué (réseau ou navigateur)'; });
-  },
-  url => { const f = document.createElement('iframe'); f.style.display = 'none'; f.src = url; document.body.appendChild(f); setTimeout(() => f.remove(), 5000); },
-  url => { fetch(url, { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); },
-  url => { window._img = new Image(); window._img.src = url; }
-];
-
-function attempt(){
-  const p = pending; if(!p) return;
-  if(p.tries >= METHODS.length){
-    $('stxt').textContent = '✖ Non livré — ' + (p.err || 'aucune réponse de ntfy') + ' · écoute : ' + (cws && cws.readyState === 1 ? 'connectée' : 'déconnectée');
-    pending = null; return;
-  }
-  const url = 'https://ntfy.sh/' + TOPIC + '-cmd/publish?message=' + encodeURIComponent(p.cmd) + '&_=' + Date.now();
-  METHODS[p.tries++](url, p.cmd, p);
-  p.timer = setTimeout(attempt, 2500);
-}
+let st = null, connected = false;
+const restore = () => { $('stxt').textContent = connected ? 'Connecté' : 'Hors ligne'; };
 
 function send(cmd){
   if(!TOPIC){ $('stxt').textContent = '✖ Entre ton topic en bas de la page'; return; }
   if(navigator.vibrate) navigator.vibrate(30);
-  if(pending) clearTimeout(pending.timer);
-  pending = { cmd, tries: 0, timer: null };
   $('stxt').textContent = 'Envoi : ' + cmd + '…';
-  attempt();
-}
-
-// Confirmation de livraison : on écoute le canal des commandes
-function connectCmd(){
-  if(!TOPIC) return;
-  cws = new WebSocket('wss://ntfy.sh/' + TOPIC + '-cmd/ws');
-  cws.onmessage = e => {
-    try{
-      const d = JSON.parse(e.data);
-      if(d.event === 'message' && pending && d.message === pending.cmd){
-        clearTimeout(pending.timer); pending = null;
-        $('stxt').textContent = '✓ Livré : ' + d.message;
-        setTimeout(restore, 1500);
-      }
-    }catch(_){}
-  };
-  cws.onclose = () => setTimeout(connectCmd, 3000);
+  Bus.pub('cmd', cmd, { qos: 0 }, err => {
+    $('stxt').textContent = err ? '✖ Non envoyé : ' + err.message : '✓ Envoyé : ' + cmd;
+    setTimeout(restore, 1500);
+  });
 }
 
 function setTimer(){
@@ -141,37 +127,12 @@ function fmt(ms){
   return String(h).padStart(2,'0') + ':' + String(min).padStart(2,'0') + ':' + String(sec).padStart(2,'0') + '.' + d;
 }
 
-function connect(){
-  if(!TOPIC){ $('stxt').textContent = 'Entre ton topic en bas de la page'; return; }
-  const my = ++gen;
-  if(ws){ try{ ws.close(); }catch(_){} }
-  $('dot').className = ''; $('stxt').textContent = 'Connexion…';
-  ws = new WebSocket('wss://ntfy.sh/' + TOPIC + '-state/ws?since=latest');
-  ws.onopen = () => {
-    $('dot').className = 'on'; $('stxt').textContent = 'Connecté';
-    // demande aux overlays ouverts de renvoyer leur état actuel
-    fetch('https://ntfy.sh/' + TOPIC + '-cmd', { method: 'POST', body: 'sync' }).catch(() => {});
-    setTimeout(() => { if(!st && $('dot').className === 'on') $('stxt').textContent = 'Aucun état reçu : ouvre l\'overlay avec le même ?t='; }, 5000);
-  };
-  ws.onclose = () => {
-    if(my !== gen) return;
-    $('dot').className = ''; $('stxt').textContent = 'Reconnexion…'; setTimeout(connect, 3000);
-  };
-  ws.onmessage = e => {
-    try{
-      const d = JSON.parse(e.data);
-      if(d.event !== 'message') return;
-      st = JSON.parse(d.message); render();
-    }catch(_){}
-  };
-}
-
 function render(){
   if(!st) return;
   $('lives').textContent = '🎮 Jeu';
   $('fails').textContent = '✖ ' + st.fails + ' échec' + (st.fails > 1 ? 's' : '');
   $('prog').textContent = Math.min(st.idx + 1, st.stages.length) + '/' + st.stages.length;
-  $('stage').textContent = st.won ? '🏆 TERMINÉ !' : st.over ? '💀 GAME OVER' : st.stages[st.idx];
+  $('stage').textContent = st.won ? '🏆 TERMINÉ !' : st.stages[st.idx];
 }
 
 setInterval(() => {
@@ -179,12 +140,20 @@ setInterval(() => {
   $('time').textContent = fmt(st.now + (st.running ? Date.now() - st.pub : 0));
 }, 100);
 
-if(location.protocol === 'file:'){
-  const w = document.createElement('div'); w.className = 'card'; w.style.cssText = 'background:#5a1626;font-size:14px';
-  w.textContent = '⚠ Page ouverte en fichier local : les envois peuvent être bloqués. Ouvre plutôt https://zainetv.github.io/gauntletchallenge/controller.html?t=TON-TOPIC';
-  document.body.prepend(w);
+if(!TOPIC){
+  $('stxt').textContent = 'Entre ton topic en bas de la page';
+} else {
+  $('stxt').textContent = 'Connexion…';
+  Bus.init(TOPIC, BROKER, ['state'], {
+    status: (txt, ok) => { connected = ok; $('dot').className = ok ? 'on' : ''; $('stxt').textContent = ok ? 'Connecté' : txt; },
+    connect: () => {
+      // demande aux overlays ouverts de republier leur état
+      Bus.pub('cmd', 'sync', { qos: 0 });
+      setTimeout(() => { if(!st && connected) $('stxt').textContent = "Aucun état reçu : ouvre l'overlay avec le même ?t="; }, 5000);
+    },
+    state: d => { if(d && Array.isArray(d.stages)){ st = d; render(); } }
+  });
 }
-connect(); connectCmd();
 </script>
 </body>
 </html>
