@@ -40,6 +40,7 @@
     <button class="wr" onclick="send('toggle')">▶ / ⏸ Timer</button>
     <button onclick="send('prev')">◀ Jeu précédent</button>
     <button onclick="if(confirm('Tout remettre à zéro ?'))send('reset')">↺ Reset</button>
+    <button onclick="send('sync')">↻ Synchroniser</button>
   </div>
 
   <div class="card">
@@ -57,14 +58,15 @@
   </div>
 
   <div class="card">
-    <label>Topic (le même que dans l'overlay)</label>
-    <input id="topic" autocapitalize="off" autocomplete="off" spellcheck="false">
+    <label>Topic (le même que dans l'adresse de l'overlay : ?t=...)</label>
+    <input id="topic" placeholder="ton-topic-secret" autocapitalize="off" autocomplete="off" spellcheck="false">
   </div>
 
 <script>
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-let TOPIC = params.get('t') || localStorage.getItem('gauntlet_topic') || 'zaine-gauntlet-k7q2x9m4';
+let TOPIC = (params.get('t') || localStorage.getItem('gauntlet_topic') || '').trim();
+if(params.get('t')) localStorage.setItem('gauntlet_topic', TOPIC);
 $('topic').value = TOPIC;
 $('topic').addEventListener('change', () => {
   TOPIC = $('topic').value.trim(); localStorage.setItem('gauntlet_topic', TOPIC); location.reload();
@@ -77,6 +79,7 @@ const restore = () => { if($('dot').className === 'on') $('stxt').textContent = 
 
 // Plusieurs méthodes d'envoi essayées dans l'ordre jusqu'à ce que ntfy confirme la réception
 const METHODS = [
+  (url, cmd) => { fetch('https://ntfy.sh/' + TOPIC + '-cmd', { method: 'POST', body: cmd }).catch(() => {}); },
   url => { const f = document.createElement('iframe'); f.style.display = 'none'; f.src = url; document.body.appendChild(f); setTimeout(() => f.remove(), 5000); },
   url => { fetch(url, { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); },
   url => { window._img = new Image(); window._img.src = url; }
@@ -89,11 +92,12 @@ function attempt(){
     pending = null; return;
   }
   const url = 'https://ntfy.sh/' + TOPIC + '-cmd/publish?message=' + encodeURIComponent(p.cmd) + '&_=' + Date.now();
-  METHODS[p.tries++](url);
+  METHODS[p.tries++](url, p.cmd);
   p.timer = setTimeout(attempt, 2500);
 }
 
 function send(cmd){
+  if(!TOPIC){ $('stxt').textContent = '✖ Entre ton topic en bas de la page'; return; }
   if(navigator.vibrate) navigator.vibrate(30);
   if(pending) clearTimeout(pending.timer);
   pending = { cmd, tries: 0, timer: null };
@@ -103,6 +107,7 @@ function send(cmd){
 
 // Confirmation de livraison : on écoute le canal des commandes
 function connectCmd(){
+  if(!TOPIC) return;
   cws = new WebSocket('wss://ntfy.sh/' + TOPIC + '-cmd/ws');
   cws.onmessage = e => {
     try{
@@ -129,11 +134,17 @@ function fmt(ms){
 }
 
 function connect(){
+  if(!TOPIC){ $('stxt').textContent = 'Entre ton topic en bas de la page'; return; }
   const my = ++gen;
   if(ws){ try{ ws.close(); }catch(_){} }
   $('dot').className = ''; $('stxt').textContent = 'Connexion…';
   ws = new WebSocket('wss://ntfy.sh/' + TOPIC + '-state/ws?since=latest');
-  ws.onopen = () => { $('dot').className = 'on'; $('stxt').textContent = 'Connecté'; };
+  ws.onopen = () => {
+    $('dot').className = 'on'; $('stxt').textContent = 'Connecté';
+    // demande aux overlays ouverts de renvoyer leur état actuel
+    fetch('https://ntfy.sh/' + TOPIC + '-cmd', { method: 'POST', body: 'sync' }).catch(() => {});
+    setTimeout(() => { if(!st && $('dot').className === 'on') $('stxt').textContent = 'Aucun état reçu : ouvre l\'overlay avec le même ?t='; }, 5000);
+  };
   ws.onclose = () => {
     if(my !== gen) return;
     $('dot').className = ''; $('stxt').textContent = 'Reconnexion…'; setTimeout(connect, 3000);
@@ -142,7 +153,7 @@ function connect(){
     try{
       const d = JSON.parse(e.data);
       if(d.event !== 'message') return;
-      st = JSON.parse(d.message); st.recv = performance.now(); render();
+      st = JSON.parse(d.message); render();
     }catch(_){}
   };
 }
@@ -157,9 +168,14 @@ function render(){
 
 setInterval(() => {
   if(!st) return;
-  $('time').textContent = fmt(st.elapsed + (st.running ? performance.now() - st.recv : 0));
+  $('time').textContent = fmt(st.now + (st.running ? Date.now() - st.pub : 0));
 }, 100);
 
+if(location.protocol === 'file:'){
+  const w = document.createElement('div'); w.className = 'card'; w.style.cssText = 'background:#5a1626;font-size:14px';
+  w.textContent = '⚠ Page ouverte en fichier local : les envois peuvent être bloqués. Ouvre plutôt https://zainetv.github.io/gauntletchallenge/controller.html?t=TON-TOPIC';
+  document.body.prepend(w);
+}
 connect(); connectCmd();
 </script>
 </body>
