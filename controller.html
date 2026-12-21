@@ -79,7 +79,15 @@ const restore = () => { if($('dot').className === 'on') $('stxt').textContent = 
 
 // Plusieurs méthodes d'envoi essayées dans l'ordre jusqu'à ce que ntfy confirme la réception
 const METHODS = [
-  (url, cmd) => { fetch('https://ntfy.sh/' + TOPIC + '-cmd', { method: 'POST', body: cmd }).catch(() => {}); },
+  (url, cmd, p) => {
+    fetch('https://ntfy.sh/' + TOPIC + '-cmd', { method: 'POST', body: cmd })
+      .then(r => {
+        if(r.ok){
+          if(pending === p){ clearTimeout(p.timer); pending = null; $('stxt').textContent = '✓ Envoyé : ' + cmd; setTimeout(restore, 1500); }
+        } else p.err = 'ntfy a répondu HTTP ' + r.status + (r.status === 429 ? ' (limite de messages atteinte)' : '');
+      })
+      .catch(() => { p.err = 'envoi bloqué (réseau ou navigateur)'; });
+  },
   url => { const f = document.createElement('iframe'); f.style.display = 'none'; f.src = url; document.body.appendChild(f); setTimeout(() => f.remove(), 5000); },
   url => { fetch(url, { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); },
   url => { window._img = new Image(); window._img.src = url; }
@@ -88,11 +96,11 @@ const METHODS = [
 function attempt(){
   const p = pending; if(!p) return;
   if(p.tries >= METHODS.length){
-    $('stxt').textContent = '✖ Non livré : ntfy ne reçoit pas la commande';
+    $('stxt').textContent = '✖ Non livré — ' + (p.err || 'aucune réponse de ntfy') + ' · écoute : ' + (cws && cws.readyState === 1 ? 'connectée' : 'déconnectée');
     pending = null; return;
   }
   const url = 'https://ntfy.sh/' + TOPIC + '-cmd/publish?message=' + encodeURIComponent(p.cmd) + '&_=' + Date.now();
-  METHODS[p.tries++](url, p.cmd);
+  METHODS[p.tries++](url, p.cmd, p);
   p.timer = setTimeout(attempt, 2500);
 }
 
