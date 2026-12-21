@@ -111,13 +111,25 @@ const KEY = 'gauntlet_state_v2';
 const DEFAULT_GAMES = ['Jeu 1','Jeu 2','Jeu 3','Jeu 4','Jeu 5'];
 
 const G = {
-  s: { stages: DEFAULT_GAMES.slice(), idx: 0, fails: 0, elapsed: 0, running: false, startedAt: 0, won: false },
+  s: { stages: DEFAULT_GAMES.slice(), idx: 0, fails: 0, elapsed: 0, running: false, startedAt: 0, won: false, t: 0 },
 
-  load(){ try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && d.stages) this.s = Object.assign(this.s, d); }catch(e){} this.s.running = false; },
-  save(){ try{ localStorage.setItem(KEY, JSON.stringify(this.s)); }catch(e){} Remote.publish(); },
+  load(){ try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && d.stages) this.s = Object.assign(this.s, d); }catch(e){} },
+  persist(){ try{ localStorage.setItem(KEY, JSON.stringify(this.s)); }catch(e){} },
+  save(){ this.s.t = Date.now(); this.persist(); Remote.publish(); },
+
+  // Adopte l'état partagé reçu d'un autre écran (le plus récent gagne) — sans le republier
+  adopt(d){
+    if(!d || !Array.isArray(d.stages) || !(d.t > (this.s.t || 0))) return;
+    Object.assign(this.s, { stages: d.stages, idx: d.idx, fails: d.fails, elapsed: d.elapsed, startedAt: d.startedAt,
+                            running: d.running, won: d.won, t: d.t });
+    if(d.lay){ Layout.v = Object.assign({}, Layout.v, d.lay); Layout.apply(); Layout.persist(); }
+    const ta = $('cfgStages'); if(document.activeElement !== ta) ta.value = this.s.stages.join('\n');
+    this.persist(); this.render();
+  },
 
   exec(cmd){
     const raw = String(cmd).trim();
+    if(raw.toLowerCase() === 'sync'){ Remote.publish(true); return; }
     if(/^set:/i.test(raw)){ this.setTime(this.parseTime(raw.slice(4))); return; }
     if(/^add:/i.test(raw)){ const n = parseFloat(raw.slice(4)); if(!isNaN(n)) this.addTime(n); return; }
     const map = { toggle:'toggle', start:'toggle', pause:'toggle', clear:'clear', next:'clear', ok:'clear',
@@ -126,7 +138,7 @@ const G = {
     if(fn) this[fn]();
   },
 
-  now(){ return this.s.elapsed + (this.s.running ? performance.now() - this.s.startedAt : 0); },
+  now(){ return this.s.elapsed + (this.s.running ? Date.now() - this.s.startedAt : 0); },
   locked(){
     if(this.s.won){ this.banner('DÉJÀ TERMINÉ', 'ko', 'Envoie « reset » pour recommencer'); return true; }
     return false;
@@ -134,7 +146,7 @@ const G = {
   toggle(){
     if(this.locked()) return;
     if(this.s.running){ this.s.elapsed = this.now(); this.s.running = false; }
-    else { this.s.startedAt = performance.now(); this.s.running = true; }
+    else { this.s.startedAt = Date.now(); this.s.running = true; }
     this.save();
   },
   stop(){ if(this.s.running){ this.s.elapsed = this.now(); this.s.running = false; } },
@@ -152,7 +164,7 @@ const G = {
   setTime(ms){
     if(ms === null || ms === undefined) return;
     this.s.elapsed = Math.max(0, ms);
-    if(this.s.running) this.s.startedAt = performance.now();
+    if(this.s.running) this.s.startedAt = Date.now();
     this.save();
   },
   addTime(sec){ this.setTime(this.now() + sec * 1000); },
@@ -231,7 +243,8 @@ const Layout = {
   KEY: 'gauntlet_layout_v1',
   v: { x: 24, y: 380, s: 100 },
   load(){ try{ const d = JSON.parse(localStorage.getItem(this.KEY)); if(d) Object.assign(this.v, d); }catch(e){} },
-  save(){ try{ localStorage.setItem(this.KEY, JSON.stringify(this.v)); }catch(e){} },
+  persist(){ try{ localStorage.setItem(this.KEY, JSON.stringify(this.v)); }catch(e){} },
+  save(){ this.persist(); G.save(); },
   apply(){
     const r = document.documentElement.style;
     r.setProperty('--gx', this.v.x + 'px'); r.setProperty('--gy', this.v.y + 'px'); r.setProperty('--gs', this.v.s / 100);
@@ -253,28 +266,45 @@ const Layout = {
 };
 
 /* ================= TÉLÉCOMMANDE =================
-   1) Contrôleur (gauntlet-controller.html) via ntfy.sh — le TOPIC sert de mot de passe, garde-le secret
-      et mets exactement le même dans le contrôleur.
+   1) Contrôleur (controller.html) via ntfy.sh — le TOPIC (dans l'adresse ?t=...) sert de mot de passe, garde-le secret
+      et utilise exactement le même dans le contrôleur.
    2) Chat Twitch : !gauntlet clear | fail | start | pause | prev | reset (modos + streamer)  */
+const _q = new URLSearchParams(location.search);
+const _ls = k => { try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } };
 const REMOTE = {
-  TOPIC: 'zaine-gauntlet-k7q2x9m4',   // <-- CHANGE-LE (lettres/chiffres/tirets)
-  TWITCH_CHANNEL: '',                 // ex : 'zainetv' (laisse vide pour désactiver)
+  // Le topic est lu dans l'adresse : ...index.html?t=TON-TOPIC  (&c=TA-CHAINE pour le chat Twitch)
+  TOPIC: (_q.get('t') || _ls('gauntlet_topic')).trim(),
+  TWITCH_CHANNEL: (_q.get('c') || _ls('gauntlet_twitch')).trim(),
   CHAT_PREFIX: '!gauntlet'
 };
+try{ if(REMOTE.TOPIC) localStorage.setItem('gauntlet_topic', REMOTE.TOPIC); if(REMOTE.TWITCH_CHANNEL) localStorage.setItem('gauntlet_twitch', REMOTE.TWITCH_CHANNEL); }catch(e){}
 
 const Remote = {
-  publish(){
+  publish(immediate){
     if(!REMOTE.TOPIC) return;
     clearTimeout(this._pt);
-    this._pt = setTimeout(() => {
-      const s = G.s;
-      const body = JSON.stringify({ stages: s.stages, idx: s.idx, fails: s.fails,
-                                    elapsed: G.now(), running: s.running, won: s.won, t: Date.now() });
-      new Image().src = 'https://ntfy.sh/' + REMOTE.TOPIC + '-state/publish?message=' + encodeURIComponent(body) + '&_=' + Date.now();
-    }, 400);
+    const go = () => {
+      const x = G.s;
+      const body = JSON.stringify({ stages: x.stages, idx: x.idx, fails: x.fails, elapsed: x.elapsed, startedAt: x.startedAt,
+                                    running: x.running, won: x.won, t: x.t, now: G.now(), pub: Date.now(), lay: Layout.v });
+      const url = 'https://ntfy.sh/' + REMOTE.TOPIC + '-state';
+      fetch(url, { method: 'POST', body }).catch(() => {
+        new Image().src = url + '/publish?message=' + encodeURIComponent(body) + '&_=' + Date.now();
+      });
+    };
+    if(immediate) go(); else this._pt = setTimeout(go, 400);
+  },
+  listenState(){
+    if(!REMOTE.TOPIC) return;
+    const open = () => {
+      const ws = new WebSocket('wss://ntfy.sh/' + REMOTE.TOPIC + '-state/ws?since=latest');
+      ws.onmessage = e => { try{ const d = JSON.parse(e.data); if(d.event === 'message') G.adopt(JSON.parse(d.message)); }catch(_){} };
+      ws.onclose = () => setTimeout(open, 3000);
+    };
+    open();
   },
   listen(){
-    if(!REMOTE.TOPIC) return;
+    if(!REMOTE.TOPIC){ $('hint').textContent = 'H : contrôles · télécommande désactivée (ajoute ?t=TON-TOPIC à l\'adresse)'; return; }
     const set = (txt, color) => { const h = $('hint'); h.textContent = 'H : contrôles · télécommande : ' + txt; h.style.color = color; h.style.opacity = 1; };
     set('connexion…', '#ffb800');
     const open = () => {
@@ -322,8 +352,7 @@ const Remote = {
 (function init(){
   G.load();
   Layout.init();
-  Remote.listen(); Remote.twitch();
-  setTimeout(() => Remote.publish(), 1500);
+  Remote.listen(); Remote.listenState(); Remote.twitch();
   $('cfgStages').value = G.s.stages.join('\n');
   G.render();
   setInterval(() => { $('time').textContent = fmt(G.now()); }, 100);
