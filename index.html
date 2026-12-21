@@ -1,5 +1,6 @@
 <!-- Gauntlet Challenge — widget Pogly Cloud (HTML/CSS/JS, fond transparent) -->
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.15.2/dist/mqtt.min.js"></script>
 <style>
   :root{ --accent:#ff3b5c; --accent2:#ffb800; --ok:#2ee59d; --bg:rgba(12,12,20,.82); --txt:#fff; }
   *{box-sizing:border-box;margin:0;padding:0}
@@ -266,18 +267,48 @@ const Layout = {
 };
 
 /* ================= TÉLÉCOMMANDE =================
-   1) Contrôleur (controller.html) via ntfy.sh — le TOPIC (dans l'adresse ?t=...) sert de mot de passe, garde-le secret
+   1) Contrôleur (controller.html) via MQTT — le TOPIC (dans l'adresse ?t=...) sert de mot de passe, garde-le secret
       et utilise exactement le même dans le contrôleur.
    2) Chat Twitch : !gauntlet clear | fail | start | pause | prev | reset (modos + streamer)  */
+
+/* ================= TRANSPORT (MQTT sur WebSocket, relais public) =================
+   Même mécanisme dans l'overlay et la télécommande. Le topic sert de mot de passe : garde-le secret. */
+const clean = x => String(x || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
+const Bus = {
+  BROKERS: { emqx: 'wss://broker.emqx.io:8084/mqtt', hivemq: 'wss://broker.hivemq.com:8884/mqtt' },
+  client: null, base: '',
+  init(topic, broker, subs, h){
+    this.base = 'gauntlet-zainetv/' + topic;
+    if(typeof mqtt === 'undefined'){ h.status('bibliothèque MQTT non chargée (bloquée ?)', false); return; }
+    const url = this.BROKERS[broker] || (/^wss?:\/\//.test(broker) ? broker : this.BROKERS.emqx);
+    const c = this.client = mqtt.connect(url, { clientId: 'g-' + Math.random().toString(16).slice(2, 10), clean: true,
+                                                 reconnectPeriod: 3000, connectTimeout: 8000, keepalive: 30 });
+    c.on('connect', () => { c.subscribe(subs.map(k => this.base + '/' + k), { qos: 0 }); h.status('connectée ✓', true); if(h.connect) h.connect(); });
+    c.on('reconnect', () => h.status('reconnexion…', false));
+    c.on('close', () => h.status('hors ligne ✗', false));
+    c.on('error', e => h.status('erreur : ' + ((e && e.message) || e), false));
+    c.on('message', (t, buf) => {
+      const m = buf.toString();
+      if(t.endsWith('/cmd')){ if(h.cmd) h.cmd(m); }
+      else if(t.endsWith('/state')){ try{ if(h.state) h.state(JSON.parse(m)); }catch(_){} }
+    });
+  },
+  pub(kind, payload, opts, cb){
+    if(!this.client || !this.client.connected){ if(cb) cb(new Error('non connecté au relais')); return; }
+    this.client.publish(this.base + '/' + kind, payload, opts || {}, err => { if(cb) cb(err); });
+  }
+};
+
 const _q = new URLSearchParams(location.search);
 const _ls = k => { try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } };
 const REMOTE = {
   // Le topic est lu dans l'adresse : ...index.html?t=TON-TOPIC  (&c=TA-CHAINE pour le chat Twitch)
-  TOPIC: (_q.get('t') || _ls('gauntlet_topic')).trim(),
+  TOPIC: clean(_q.get('t') || _ls('gauntlet_topic')),
+  BROKER: (_q.get('b') || _ls('gauntlet_broker') || 'emqx').trim(),
   TWITCH_CHANNEL: (_q.get('c') || _ls('gauntlet_twitch')).trim(),
   CHAT_PREFIX: '!gauntlet'
 };
-try{ if(REMOTE.TOPIC) localStorage.setItem('gauntlet_topic', REMOTE.TOPIC); if(REMOTE.TWITCH_CHANNEL) localStorage.setItem('gauntlet_twitch', REMOTE.TWITCH_CHANNEL); }catch(e){}
+try{ if(REMOTE.BROKER) localStorage.setItem('gauntlet_broker', REMOTE.BROKER); if(REMOTE.TOPIC) localStorage.setItem('gauntlet_topic', REMOTE.TOPIC); if(REMOTE.TWITCH_CHANNEL) localStorage.setItem('gauntlet_twitch', REMOTE.TWITCH_CHANNEL); }catch(e){}
 
 const Remote = {
   publish(immediate){
@@ -287,39 +318,19 @@ const Remote = {
       const x = G.s;
       const body = JSON.stringify({ stages: x.stages, idx: x.idx, fails: x.fails, elapsed: x.elapsed, startedAt: x.startedAt,
                                     running: x.running, won: x.won, t: x.t, now: G.now(), pub: Date.now(), lay: Layout.v });
-      const url = 'https://ntfy.sh/' + REMOTE.TOPIC + '-state';
-      fetch(url, { method: 'POST', body }).catch(() => {
-        new Image().src = url + '/publish?message=' + encodeURIComponent(body) + '&_=' + Date.now();
-      });
+      Bus.pub('state', body, { retain: true, qos: 1 });   // retenu : un nouvel écran récupère l'état tout de suite
     };
     if(immediate) go(); else this._pt = setTimeout(go, 400);
   },
-  listenState(){
-    if(!REMOTE.TOPIC) return;
-    const open = () => {
-      const ws = new WebSocket('wss://ntfy.sh/' + REMOTE.TOPIC + '-state/ws?since=latest');
-      ws.onmessage = e => { try{ const d = JSON.parse(e.data); if(d.event === 'message') G.adopt(JSON.parse(d.message)); }catch(_){} };
-      ws.onclose = () => setTimeout(open, 3000);
-    };
-    open();
-  },
   listen(){
-    if(!REMOTE.TOPIC){ $('hint').textContent = 'H : contrôles · télécommande désactivée (ajoute ?t=TON-TOPIC à l\'adresse)'; return; }
     const set = (txt, color) => { const h = $('hint'); h.textContent = 'H : contrôles · télécommande : ' + txt; h.style.color = color; h.style.opacity = 1; };
+    if(!REMOTE.TOPIC){ $('hint').textContent = "H : contrôles · télécommande désactivée (ajoute ?t=TON-TOPIC à l'adresse)"; return; }
     set('connexion…', '#ffb800');
-    const open = () => {
-      const ws = new WebSocket('wss://ntfy.sh/' + REMOTE.TOPIC + '-cmd/ws');
-      ws.onopen = () => set('connectée ✓', '#2ee59d');
-      ws.onerror = e => console.log('[Gauntlet] erreur WebSocket', e);
-      ws.onclose = () => { set('hors ligne ✗ — reconnexion…', '#ff3b5c'); setTimeout(open, 3000); };
-      ws.onmessage = e => {
-        try{
-          const d = JSON.parse(e.data);
-          if(d.event === 'message'){ console.log('[Gauntlet] commande reçue :', d.message); set('commande « ' + d.message + ' » reçue ✓', '#2ee59d'); G.exec(d.message); }
-        }catch(_){}
-      };
-    };
-    open();
+    Bus.init(REMOTE.TOPIC, REMOTE.BROKER, ['cmd', 'state'], {
+      status: (txt, ok) => set(txt, ok ? '#2ee59d' : '#ff3b5c'),
+      cmd: m => { console.log('[Gauntlet] commande reçue :', m); set('commande « ' + m + ' » reçue ✓', '#2ee59d'); G.exec(m); },
+      state: d => G.adopt(d)
+    });
   },
   twitch(){
     if(!REMOTE.TWITCH_CHANNEL) return;
@@ -352,7 +363,7 @@ const Remote = {
 (function init(){
   G.load();
   Layout.init();
-  Remote.listen(); Remote.listenState(); Remote.twitch();
+  Remote.listen(); Remote.twitch();
   $('cfgStages').value = G.s.stages.join('\n');
   G.render();
   setInterval(() => { $('time').textContent = fmt(G.now()); }, 100);
