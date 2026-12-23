@@ -8,7 +8,7 @@
   #overlay{position:absolute;inset:0}
 
   /* Bandeau haut */
-  #top{position:absolute;top:24px;left:50%;transform:translateX(-50%);display:flex;align-items:stretch;
+  #top{position:absolute;top:var(--ty,24px);left:var(--tx,500px);transform:scale(var(--ts,1));transform-origin:top left;display:flex;align-items:stretch;
        background:var(--bg);border:2px solid rgba(255,255,255,.12);border-radius:14px;overflow:hidden;
        box-shadow:0 8px 30px rgba(0,0,0,.45)}
   .cell{padding:10px 26px;text-align:center;border-right:1px solid rgba(255,255,255,.1)}
@@ -48,7 +48,7 @@
   #banner.ok{color:var(--ok)} #banner.ko{color:var(--accent)} #banner.win{color:var(--accent2)}
 
   /* Panneau de contrôle (touche H) */
-  #panel{position:absolute;right:24px;top:24px;width:330px;background:#14141f;border:2px solid var(--accent);border-radius:12px;
+  #panel{position:absolute;right:24px;top:24px;width:330px;max-height:calc(100vh - 48px);overflow:auto;background:#14141f;border:2px solid var(--accent);border-radius:12px;
          padding:14px;font-size:16px;z-index:10;display:none;box-shadow:0 8px 30px rgba(0,0,0,.6)}
   #panel.open{display:block}
   #panel h4{font-family:'Bebas Neue';font-size:24px;letter-spacing:2px;margin-bottom:8px;color:var(--accent2)}
@@ -58,7 +58,7 @@
   #panel textarea{width:100%;height:110px;background:#0b0b14;color:#fff;border:1px solid #333;border-radius:6px;padding:6px;font:inherit;margin-top:6px}
   #panel label{display:block;margin-top:6px}
   #panel input[type=range]{width:100%;margin:2px 0}
-  body.editing #games{outline:2px dashed var(--accent2);cursor:move}
+  body.editing #games,body.editing #top{outline:2px dashed var(--accent2);cursor:move}
   #hint{position:absolute;right:24px;bottom:6px;font-size:14px;font-weight:700;color:rgba(255,255,255,.35);text-shadow:0 1px 4px #000}
 </style>
 
@@ -100,8 +100,14 @@
     <input type="range" id="rX" min="0" max="1920" value="24">
     <label>Position verticale : <b id="vY">380</b> px</label>
     <input type="range" id="rY" min="0" max="1080" value="380">
+    <label style="margin-top:10px"><b>Bandeau du haut</b> — taille : <b id="vTS">100</b>%</label>
+    <input type="range" id="rTS" min="40" max="250" value="100">
+    <label>Position horizontale : <b id="vTX">0</b> px</label>
+    <input type="range" id="rTX" min="0" max="1920" value="0">
+    <label>Position verticale : <b id="vTY">24</b> px</label>
+    <input type="range" id="rTY" min="0" max="1080" value="24">
     <button onclick="Layout.reset()">Réinitialiser la mise en page</button>
-    <div style="margin-top:4px;color:#889">Panneau ouvert : tu peux aussi glisser la liste à la souris. H = masquer ce panneau</div>
+    <div style="margin-top:4px;color:#889">Panneau ouvert : tu peux aussi glisser la liste et le bandeau à la souris. H = masquer ce panneau</div>
   </div>
   <div id="hint">H : contrôles</div>
 </div>
@@ -239,29 +245,41 @@ function fmt(ms){
 }
 
 
-/* ============ MISE EN PAGE DE LA LISTE (taille + position, mémorisées) ============ */
+/* ============ MISE EN PAGE (liste des jeux + bandeau du haut : taille + position, mémorisées et synchronisées) ============ */
+const LAYOUT_DEFAULT = { x: 24, y: 380, s: 100, tx: null, ty: 24, ts: 100 };
 const Layout = {
   KEY: 'gauntlet_layout_v1',
-  v: { x: 24, y: 380, s: 100 },
+  v: Object.assign({}, LAYOUT_DEFAULT),
   load(){ try{ const d = JSON.parse(localStorage.getItem(this.KEY)); if(d) Object.assign(this.v, d); }catch(e){} },
   persist(){ try{ localStorage.setItem(this.KEY, JSON.stringify(this.v)); }catch(e){} },
   save(){ this.persist(); G.save(); },
   apply(){
-    const r = document.documentElement.style;
-    r.setProperty('--gx', this.v.x + 'px'); r.setProperty('--gy', this.v.y + 'px'); r.setProperty('--gs', this.v.s / 100);
-    $('rX').max = Math.max(1920, window.innerWidth); $('rY').max = Math.max(1080, window.innerHeight);
-    $('rX').value = this.v.x; $('rY').value = this.v.y; $('rS').value = this.v.s;
-    $('vX').textContent = Math.round(this.v.x); $('vY').textContent = Math.round(this.v.y); $('vS').textContent = Math.round(this.v.s);
+    const r = document.documentElement.style, v = this.v;
+    // bandeau : centré tant qu'il n'a pas été déplacé
+    if(v.tx === null || v.tx === undefined) v.tx = Math.max(0, Math.round((window.innerWidth - $('top').offsetWidth * (v.ts / 100)) / 2));
+    r.setProperty('--gx', v.x + 'px'); r.setProperty('--gy', v.y + 'px'); r.setProperty('--gs', v.s / 100);
+    r.setProperty('--tx', v.tx + 'px'); r.setProperty('--ty', v.ty + 'px'); r.setProperty('--ts', v.ts / 100);
+    const maxX = Math.max(1920, window.innerWidth), maxY = Math.max(1080, window.innerHeight);
+    [['rX','vX','x',maxX],['rY','vY','y',maxY],['rS','vS','s'],['rTX','vTX','tx',maxX],['rTY','vTY','ty',maxY],['rTS','vTS','ts']].forEach(([rid, vid, k, max]) => {
+      if(max) $(rid).max = max;
+      $(rid).value = v[k]; $(vid).textContent = Math.round(v[k]);
+    });
   },
-  reset(){ this.v = { x: 24, y: 380, s: 100 }; this.apply(); this.save(); },
+  reset(){ this.v = Object.assign({}, LAYOUT_DEFAULT); this.apply(); this.save(); },
   init(){
     this.load(); this.apply();
-    [['rX','x'],['rY','y'],['rS','s']].forEach(([id, k]) => $(id).addEventListener('input', e => { this.v[k] = +e.target.value; this.apply(); this.save(); }));
-    // glisser-déposer de la liste quand le panneau est ouvert
-    const g = $('games'); let drag = null;
-    g.addEventListener('mousedown', e => { if(!$('panel').classList.contains('open')) return; drag = { mx: e.clientX, my: e.clientY, x: this.v.x, y: this.v.y }; e.preventDefault(); });
-    window.addEventListener('mousemove', e => { if(!drag) return; this.v.x = Math.max(0, drag.x + e.clientX - drag.mx); this.v.y = Math.max(0, drag.y + e.clientY - drag.my); this.apply(); });
-    window.addEventListener('mouseup', () => { if(drag){ drag = null; this.save(); } });
+    [['rX','x'],['rY','y'],['rS','s'],['rTX','tx'],['rTY','ty'],['rTS','ts']].forEach(([id, k]) =>
+      $(id).addEventListener('input', e => { this.v[k] = +e.target.value; this.apply(); this.save(); }));
+    // glisser-déposer à la souris quand le panneau est ouvert
+    const makeDrag = (el, kx, ky) => {
+      let d = null;
+      el.addEventListener('mousedown', e => { if(!$('panel').classList.contains('open')) return;
+        d = { mx: e.clientX, my: e.clientY, x: this.v[kx], y: this.v[ky] }; e.preventDefault(); });
+      window.addEventListener('mousemove', e => { if(!d) return;
+        this.v[kx] = Math.max(0, d.x + e.clientX - d.mx); this.v[ky] = Math.max(0, d.y + e.clientY - d.my); this.apply(); });
+      window.addEventListener('mouseup', () => { if(d){ d = null; this.save(); } });
+    };
+    makeDrag($('games'), 'x', 'y'); makeDrag($('top'), 'tx', 'ty');
   },
   setEditing(on){ document.body.classList.toggle('editing', on); }
 };
